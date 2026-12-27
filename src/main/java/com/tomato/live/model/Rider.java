@@ -7,12 +7,18 @@ public class Rider {
     private int activeOrders = 0;   // how many orders currently assigned
     private boolean online = true;
 
+    private volatile long lastSeenMillis;
     private volatile Double lat;
     private volatile Double lng;
 
     public Double getLat() { return lat; }
     public Double getLng() { return lng; }
-    public void setLocation(double lat, double lng) { this.lat = lat; this.lng = lng; }
+    public void setLocation(double lat, double lng) {
+        this.lat = lat;
+        this.lng = lng;
+        this.lastSeenMillis = System.currentTimeMillis();
+    }
+    public boolean seenWithin(long millis) { return System.currentTimeMillis() - lastSeenMillis < millis; }
 
     public Rider() {}
     public Rider(String id, String token, int capacity) {

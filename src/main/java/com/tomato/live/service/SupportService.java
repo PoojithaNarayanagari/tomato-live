@@ -46,6 +46,12 @@ public class SupportService {
         StringBuilder sb = new StringBuilder();
         sb.append("Order ").append(o.getId()).append(" is currently ").append(o.getStatus()).append(". ");
 
+        boolean finished = o.getStatus() == OrderStatus.DELIVERED || o.getStatus() == OrderStatus.CANCELLED;
+        if (finished) {
+            return Map.of("answer", sb.toString().trim(), "grounded", true,
+                    "order_id", o.getId(), "status", o.getStatus().name());
+        }
+
         if (o.getRiderId() != null) {
             sb.append("Rider ").append(o.getRiderId()).append(" is assigned. ");
             var rider = store.riders.get(o.getRiderId());
@@ -62,6 +68,8 @@ public class SupportService {
         List<String> reasons = classifyDelayReasons(o);
         if (!reasons.isEmpty()) {
             sb.append("Possible delay reason: ").append(String.join(", ", reasons)).append(". ");
+        } else {
+            sb.append("The order data shows no delay at this stage. ");
         }
 
         return Map.of(
@@ -81,21 +89,25 @@ public class SupportService {
         return null;
     }
 
+    /** Each reason is timed from when the order entered its current state. */
     public List<String> classifyDelayReasons(Order o) {
         List<String> reasons = new ArrayList<>();
-        if (o.getStatus() == OrderStatus.PLACED && Duration.between(o.getCreatedAt(), Instant.now()).toMinutes() > 5) {
-            reasons.add("order_not_accepted_by_restaurant");
-        }
-        if (o.getStatus() == OrderStatus.ACCEPTED && Duration.between(o.getCreatedAt(), Instant.now()).toMinutes() > 10) {
-            reasons.add("restaurant_preparation_slow");
-        }
-        if (o.getStatus() == OrderStatus.READY && o.getRiderId() == null
-                && Duration.between(o.getCreatedAt(), Instant.now()).toMinutes() > 5) {
-            reasons.add("no_rider_available");
-        }
-        if (o.getStatus() == OrderStatus.PICKED_UP
-                && Duration.between(o.getCreatedAt(), Instant.now()).toMinutes() > 30) {
-            reasons.add("rider_taking_too_long");
+        long minutes = Duration.between(o.getUpdatedAt(), Instant.now()).toMinutes();
+        switch (o.getStatus()) {
+            case PLACED -> {
+                if (minutes >= 5) reasons.add(o.isPaid() ? "order_not_accepted_by_restaurant" : "payment_pending");
+            }
+            case ACCEPTED -> {
+                if (minutes >= 15) reasons.add("restaurant_preparation_slow");
+            }
+            case READY -> {
+                if (o.getRiderId() == null && minutes >= 2) reasons.add("no_rider_available");
+                else if (o.getRiderId() != null && minutes >= 10) reasons.add("rider_slow_to_pick_up");
+            }
+            case PICKED_UP -> {
+                if (minutes >= 30) reasons.add("rider_taking_too_long");
+            }
+            default -> { }
         }
         return reasons;
     }

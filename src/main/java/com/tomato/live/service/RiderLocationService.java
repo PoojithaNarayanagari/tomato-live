@@ -1,5 +1,6 @@
 package com.tomato.live.service;
 
+import jakarta.annotation.PostConstruct;
 import com.tomato.live.model.Rider;
 import com.tomato.live.repository.InMemoryStore;
 import org.springframework.data.geo.Metrics;
@@ -12,14 +13,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 @Service
 public class RiderLocationService {
 
     private static final String GEO_KEY = "riders:geo";
-    private static final String HEARTBEAT_PREFIX = "rider:hb:";
-    private static final String ONLINE_SET = "riders:online";
+    private static final long OFFLINE_AFTER_MILLIS = 60_000;
 
     private final StringRedisTemplate redis;
     private final GeoOperations<String, String> geo;
@@ -31,20 +30,23 @@ public class RiderLocationService {
         this.store = store;
     }
 
-    /** Called on every ping (every ~5s). */
+    /** Riders live in memory, so positions left in Redis by an earlier run are stale. */
+    @PostConstruct
+    void clearStalePositions() {
+        try {
+            redis.delete(GEO_KEY);
+        } catch (RuntimeException e) {
+            System.err.println("Could not clear rider positions: " + e.getMessage());
+        }
+    }
+
+    /** Called on every ping (every ~5s). Costs one Redis command. */
     public void updateLocation(String riderId, double lat, double lng) {
+        Rider rider = store.riders.computeIfAbsent(riderId, id -> new Rider(id, "tok", 2));
+        rider.setOnline(true);
+        rider.setLocation(lat, lng);
         // Redis GEO uses (longitude, latitude)
         geo.add(GEO_KEY, new Point(lng, lat), riderId);
-
-        // Heartbeat TTL 60 seconds -> silent for 60s = offline
-        redis.opsForValue().set(HEARTBEAT_PREFIX + riderId, "1", 60, TimeUnit.SECONDS);
-        redis.opsForSet().add(ONLINE_SET, riderId);
-
-        // Ensure rider exists in memory store (default capacity 2 until eval creates real ones)
-        store.riders.computeIfAbsent(riderId, id -> new Rider(id, "tok", 2));
-        Rider current = store.riders.get(riderId);
-        current.setOnline(true);
-        current.setLocation(lat, lng);
     }
 
     /** Returns nearest online riders within radiusKm, with distance. */
@@ -71,22 +73,19 @@ public class RiderLocationService {
         return list;
     }
 
+    /** Last ping is kept in memory, so dispatch needs no Redis call per candidate. */
     public boolean isOnline(String riderId) {
-        return Boolean.TRUE.equals(redis.hasKey(HEARTBEAT_PREFIX + riderId));
+        Rider rider = store.riders.get(riderId);
+        return rider != null && rider.seenWithin(OFFLINE_AFTER_MILLIS);
     }
 
-    /** Remove silent riders from GEO set. Runs every 30 seconds. */
-    @Scheduled(fixedDelay = 30000)
+    /** Remove silent riders from the GEO set. */
+    @Scheduled(fixedDelay = 10000)
     public void cleanupOfflineRiders() {
-        Set<String> known = redis.opsForSet().members(ONLINE_SET);
-        if (known == null) return;
-
-        for (String riderId : known) {
-            if (!isOnline(riderId)) {
-                geo.remove(GEO_KEY, riderId);
-                redis.opsForSet().remove(ONLINE_SET, riderId);
-                Rider rider = store.riders.get(riderId);
-                if (rider != null) rider.setOnline(false);
+        for (Rider rider : store.riders.values()) {
+            if (rider.isOnline() && !rider.seenWithin(OFFLINE_AFTER_MILLIS)) {
+                rider.setOnline(false);
+                geo.remove(GEO_KEY, rider.getId());
             }
         }
     }

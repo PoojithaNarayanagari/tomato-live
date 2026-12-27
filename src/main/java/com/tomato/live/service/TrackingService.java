@@ -1,5 +1,6 @@
 package com.tomato.live.service;
 
+import java.util.HashMap;
 import com.tomato.live.model.OrderStatus;
 import com.tomato.live.model.Order;
 import com.tomato.live.repository.InMemoryStore;
@@ -37,8 +38,7 @@ public class TrackingService {
         try {
             Order o = store.orders.get(orderId);
             if (o != null) {
-                emitter.send(SseEmitter.event().name("status")
-                        .data(Map.of("status", o.getStatus().name(), "orderId", orderId)));
+                emitter.send(SseEmitter.event().name("status").data(statusData(o)));
             }
         } catch (IOException | IllegalStateException ignored) {}
 
@@ -64,10 +64,26 @@ public class TrackingService {
     }
 
     public void publishStatus(Order o) {
-        publish(o.getId(), "status", Map.of(
-                "orderId", o.getId(),
-                "status", o.getStatus().name(),
-                "riderId", o.getRiderId() == null ? "" : o.getRiderId()));
+        publish(o.getId(), "status", statusData(o));
+    }
+
+    private Map<String, Object> statusData(Order o) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("orderId", o.getId());
+        data.put("status", o.getStatus().name());
+        data.put("riderId", o.getRiderId() == null ? "" : o.getRiderId());
+        Long eta = currentEtaSeconds(o);
+        if (eta != null) data.put("etaSeconds", eta);
+        return data;
+    }
+
+    /** Null until a rider with a known position is assigned, and after the order ends. */
+    public Long currentEtaSeconds(Order o) {
+        if (o.getRiderId() == null || o.getStatus() == OrderStatus.DELIVERED
+                || o.getStatus() == OrderStatus.CANCELLED) return null;
+        var rider = store.riders.get(o.getRiderId());
+        if (rider == null || rider.getLat() == null) return null;
+        return etaSeconds(o, rider.getLat(), rider.getLng());
     }
 
     /** Called when rider pings location. Pushes location + ETA to order subscribers. */

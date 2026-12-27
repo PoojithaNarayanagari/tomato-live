@@ -28,6 +28,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String header = request.getHeader("Authorization");
+        // Browser EventSource cannot set headers, so the tracking stream also takes ?token=
+        if (header == null && request.getRequestURI().endsWith("/track")
+                && request.getParameter("token") != null) {
+            header = "Bearer " + request.getParameter("token");
+        }
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring(7);
             try {

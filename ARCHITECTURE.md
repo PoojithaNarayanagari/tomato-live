@@ -13,8 +13,11 @@ Accept checks offer state, order state and rider capacity together. A late accep
 Pending offers count towards capacity. This guarantee holds for a single instance only.
 
 ## Locations
-Each ping updates a Redis GEO set and a 60 second heartbeat key. Riders without a heartbeat are offline.
-100 riders pinging every 5 seconds is about 20 pings per second.
+Each ping is one Redis GEOADD plus an in-memory last-seen time. Riders silent for 60 seconds are offline
+and are removed from the GEO set. Dispatch checks liveness in memory, not with a Redis call per candidate.
+100 riders pinging every 5 seconds is about 20 writes per second.
+To scale past one instance, last-seen would move back to Redis (a sorted set), and the GEO key
+could be split by city or zone.
 
 ## Payments
 HMAC-SHA256 signature, 5 minute timestamp window, constant-time comparison, amount check,

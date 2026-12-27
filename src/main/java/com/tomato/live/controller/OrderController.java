@@ -1,5 +1,6 @@
 package com.tomato.live.controller;
 
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.tomato.live.dto.CreateOrderRequest;
 import com.tomato.live.dto.StatusUpdateRequest;
 import com.tomato.live.exception.ApiException;
@@ -31,6 +32,7 @@ public class OrderController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> create(
             @RequestHeader(value = "Idempotency-Key", required = false) String key,
             @Valid @RequestBody CreateOrderRequest req,
@@ -55,7 +57,9 @@ public class OrderController {
     public Map<String, Object> get(@PathVariable("id") String id, Authentication auth) {
         Order o = orderService.get(id);
         Access.require(Access.canView(auth, o));
-        return toJson(o);
+        Map<String, Object> json = toJson(o);
+        json.put("etaSeconds", trackingService.currentEtaSeconds(o));
+        return json;
     }
 
     @GetMapping(value = "/{id}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
